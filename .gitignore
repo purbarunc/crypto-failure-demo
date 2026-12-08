@@ -35,3 +35,9 @@ out/
 
 ### VS Code ###
 .vscode/
+
+# TLS certificates -- generated locally, never commit private keys
+certs/*.p12
+certs/*.jks
+certs/*.crt
+certs/*.csr

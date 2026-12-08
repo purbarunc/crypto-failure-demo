@@ -1,8 +1,7 @@
 package com.purbarun.crypto.repository;
 
-import org.springframework.data.jpa.repository.JpaRepository;
-
 import com.purbarun.crypto.entity.User;
+import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.Optional;
 

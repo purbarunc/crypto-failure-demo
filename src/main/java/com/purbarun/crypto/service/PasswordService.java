@@ -1,29 +1,33 @@
 package com.purbarun.crypto.service;
 
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 
 @Service
 public class PasswordService {
 
-    // [VP-01] BAD: MD5 is a fast, general-purpose hash -- not designed for passwords.
-    //         No salt means two users with the same password get the same hash.
-    //         A rainbow table (pre-computed MD5 lookup) cracks common passwords in <1 second.
+    // FIX VP-01, VP-02: Encoder injected from CryptoConfig -- a shared singleton.
+    //                   BCrypt generates a unique cryptographically random salt per encode()
+    //                   call, so two users with the same password get different hashes.
+    //                   Output format: $2a$12$<22-char-salt><31-char-hash>
+    private final PasswordEncoder encoder;
+
+    public PasswordService(PasswordEncoder encoder) {
+        this.encoder = encoder;
+    }
+
     public String hash(String password) {
-        try {
-            byte[] digest = MessageDigest.getInstance("MD5")
-                    .digest(password.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException("MD5 algorithm not available", e);
-        }
+        return encoder.encode(password);
     }
 
     public boolean verify(String rawPassword, String storedHash) {
-        return hash(rawPassword).equals(storedHash);
+        return encoder.matches(rawPassword, storedHash);
+    }
+
+    // FIX VP-07: Detect legacy MD5 hashes at login time for live migration.
+    //            MD5 hex is always exactly 32 lowercase hex characters.
+    //            BCrypt hashes always start with $2a$ -- never 32-char hex.
+    public boolean isLegacyMd5(String storedHash) {
+        return storedHash != null && storedHash.matches("[a-f0-9]{32}");
     }
 }

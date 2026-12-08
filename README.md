@@ -1,10 +1,11 @@
-# OWASP A02 -- Cryptographic Failures Demo
+# OWASP A02 -- Cryptographic Failures Demo (Remediated)
 
-A Spring Boot 4.2.0 application that demonstrates **OWASP Top 10 A02: Cryptographic Failures**
-through seven real, observable vulnerabilities in a running REST API.
+A Spring Boot 4.2.0 application demonstrating **OWASP Top 10 A02: Cryptographic Failures**
+and their remediation in a runnable REST API.
 
-> **Phase 1 (this branch):** All vulnerabilities are live and demonstrable.
-> **Phase 2 (upcoming):** Each vulnerability is remediated side by side.
+> **This branch:** Fully remediated code -- all seven vulnerabilities fixed.
+> **`phase-1` branch:** The intentionally vulnerable version (MD5 hashing, plaintext
+> card storage, hardcoded eternal JWT). Check it out to observe the failures.
 
 ---
 
@@ -12,10 +13,12 @@ through seven real, observable vulnerabilities in a running REST API.
 
 - [What is OWASP A02?](#what-is-owasp-a02)
 - [Tech Stack](#tech-stack)
+- [Project Structure](#project-structure)
 - [How to Run](#how-to-run)
 - [Demo Flow](#demo-flow)
+- [Test Results & Validation](#test-results--validation)
 - [API Endpoints](#api-endpoints)
-- [Vulnerable Points](#vulnerable-points)
+- [What Was Vulnerable & How It Is Fixed](#what-was-vulnerable--how-it-is-fixed)
   - [VP-01 -- Weak Password Hashing Algorithm](#vp-01----weak-password-hashing-algorithm)
   - [VP-02 -- Unsalted Hash Stored in Database](#vp-02----unsalted-hash-stored-in-database)
   - [VP-03 -- Sensitive Data Stored in Plaintext](#vp-03----sensitive-data-stored-in-plaintext)
@@ -23,9 +26,8 @@ through seven real, observable vulnerabilities in a running REST API.
   - [VP-05 -- JWT Has No Expiry](#vp-05----jwt-has-no-expiry)
   - [VP-06 -- Credit Card Written to DB Without Encryption](#vp-06----credit-card-written-to-db-without-encryption)
   - [VP-07 -- MD5 Triggered at Registration](#vp-07----md5-triggered-at-registration)
-- [Vulnerability Summary Table](#vulnerability-summary-table)
+- [Vulnerability-to-Fix Summary](#vulnerability-to-fix-summary)
 - [Why Not SHA-1, DES, or RC4?](#why-not-sha-1-des-or-rc4)
-- [Phase 2 Remediation Plan](#phase-2-remediation-plan)
 
 ---
 
@@ -57,93 +59,181 @@ sensitive data.
 | Spring Framework | 7.1.0 |
 | Gradle | 9.9.3 |
 | Database | H2 (in-memory) |
+| Password hashing | BCrypt via `spring-security-crypto` |
+| Field encryption | AES-256-GCM via `javax.crypto` |
 | JWT Library | JJWT 0.12.6 |
 | API Docs | Springdoc OpenAPI 3.2.1 (Swagger UI) |
 
 ---
 
+## Project Structure
+
+```
+com.purbarun.crypto
+├── config/
+│   ├── CryptoConfig.java        -- @Bean PasswordEncoder (BCrypt, cost 12)
+│   ├── OpenApiConfig.java       -- Swagger UI + Bearer auth scheme
+│   └── WebConfig.java           -- redirects / to swagger-ui.html
+├── controller/
+│   ├── AuthController.java      -- POST /api/auth/register, /api/auth/login
+│   └── DataController.java      -- POST/GET /api/data/card
+├── entity/
+│   └── User.java                -- passwordHash (BCrypt) + encryptedCard (AES-GCM blob)
+├── repository/
+│   └── UserRepository.java
+├── service/
+│   ├── EncryptionService.java   -- AES-256-GCM encrypt/decrypt, random IV per call
+│   ├── JwtService.java          -- env-var secret + 1-hour expiry
+│   └── PasswordService.java     -- BCrypt encode/matches via injected encoder
+└── CryptoFailureDemoApplication.java
+```
+
+---
+
 ## How to Run
 
-**Prerequisites:** Java 25, Gradle 9+ (or use the included wrapper)
+**Prerequisites:** Java 25 (Gradle wrapper included)
 
 ```bash
-# Clone and run
 cd crypto-failure-demo
 ./gradlew bootRun
 ```
 
 | URL | Purpose |
 |---|---|
-| `http://localhost:8080/swagger-ui.html` | Interactive Swagger UI -- test all endpoints here |
-| `http://localhost:8080/h2-console` | H2 database console -- observe stored data |
+| `http://localhost:8080/` | Redirects to Swagger UI |
+| `http://localhost:8080/swagger-ui.html` | Interactive API testing -- no Postman needed |
+| `http://localhost:8080/h2-console` | H2 database console |
 
 **H2 Console settings:**
 - JDBC URL: `jdbc:h2:mem:cryptodb`
 - Username: `sa`
 - Password: *(leave blank)*
 
+**JWT secret (optional -- demo default provided):**
+```bash
+# Production pattern -- override the demo default before running:
+export JWT_SECRET="$(openssl rand -base64 32)"
+```
+If `JWT_SECRET` is unset the app uses a clearly-labelled demo default from
+`application.properties`. If the resolved value is under 32 characters the app
+**fails fast at startup** instead of running with a weak key.
+
 ---
 
 ## Demo Flow
 
-Follow these steps in order to observe all seven vulnerabilities:
+Follow these steps in Swagger UI to validate every fix:
 
 ```
 Step 1 -- Register a user
 POST /api/auth/register
 Body: { "username": "alice", "password": "pwd123" }
 
-Step 2 -- Observe VP-01, VP-02 in H2 console
-SELECT * FROM INSECURE_USER;
-=> PASSWORD_HASH = 45cb41b32dcfb917ccd8614f1536d6da  (MD5, no salt)
+Step 2 -- Verify VP-01, VP-02 fix in H2 console
+SELECT * FROM USERS;
+=> PASSWORD_HASH = $2a$12$rsFPP5YehT8GkN5ngGGzyJ2yNhK1bvvhpU8l/myDq/pMrGnqE7By
 
-Step 3 -- Crack the hash
-Paste 45cb41b32dcfb917ccd8614f1536d6da at https://crackstation.net
-=> Returns "pwd123" in <1 second
+Step 3 -- Confirm it cannot be cracked
+Paste the hash at https://crackstation.net => NOT FOUND
 
 Step 4 -- Login and get a JWT
 POST /api/auth/login
 Body: { "username": "alice", "password": "pwd123" }
 => Copy the token from the response
 
-Step 5 -- Observe VP-04, VP-05 at jwt.io
+Step 5 -- Verify VP-04, VP-05 fix at jwt.io
 Paste the token at https://jwt.io
-Payload has no "exp" field (VP-05)
-Enter "weak-hardcoded-jwt-secret-key-32" in Verify Signature => turns green (VP-04)
+=> Payload now contains "exp" (expiry timestamp)
+=> Enter old secret "weak-hardcoded-jwt-secret-key-32" => signature INVALID
 
-Step 6 -- Store a credit card (Authorize first in Swagger UI)
+Step 6 -- Authorize and store a card
+Click Authorize (lock icon) -> paste the token
 POST /api/data/card
-Header: Authorization: Bearer <token>
 Body: { "creditCard": "4111-1111-1111-1111" }
 
-Step 7 -- Observe VP-03, VP-06 in H2 console
-SELECT * FROM INSECURE_USER;
-=> CREDIT_CARD = 4111-1111-1111-1111  (fully readable, no encryption)
+Step 7 -- Verify VP-03, VP-06 fix in H2 console
+SELECT * FROM USERS;
+=> ENCRYPTED_CARD = 2zNxWJqi7hxxCt9J:7YU6EEJ77AJq07nwjjXwkw1ezhlWkek3n7qiPWX5DNlq
+
+Step 8 -- Retrieve the card
+GET /api/data/card
+=> Response shows both the decrypted card AND the raw encrypted blob stored in DB
 ```
+
+---
+
+## Test Results & Validation
+
+### Actual H2 console output (`SELECT * FROM USERS;`)
+
+| ID | ENCRYPTED_CARD | PASSWORD_HASH | USERNAME |
+|---|---|---|---|
+| 1 | `2zNxWJqi7hxxCt9J:7YU6EEJ77AJq07nwjjXwkw1ezhlWkek3n7qiPWX5DNlq` | `$2a$12$rsFPP5YehT8GkN5ngGGzyJ2yNhK1bvvhpU8l/myDq/pMrGnqE7By` | alice |
+
+### Reading the password hash (fixes VP-01, VP-02, VP-07)
+
+```
+$2a$12$rsFPP5YehT8GkN5ngGGzyJ2yNhK1bvvhpU8l/myDq/pMrGnqE7By
+ ^^  ^^  ^^^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ |   |   22-char random salt     31-char hash
+ |   cost factor = 12
+ BCrypt version marker
+```
+
+| Validation | Result |
+|---|---|
+| Format starts with `$2a$12$` (not 32-char hex) | PASS |
+| Paste at crackstation.net | NOT FOUND |
+| Two users, same password | Different hashes (unique salt per encode) |
+
+### Reading the encrypted card (fixes VP-03, VP-06)
+
+```
+2zNxWJqi7hxxCt9J : 7YU6EEJ77AJq07nwjjXwkw1ezhlWkek3n7qiPWX5DNlq
+^base64 IV^         ^base64 ciphertext + 128-bit auth tag^
+```
+
+| Validation | Result |
+|---|---|
+| Card number readable in DB | NO -- requires the AES key |
+| Store same card twice | Different ciphertext each time (random IV) |
+| Flip a byte in the ciphertext | Decryption throws exception (GCM auth tag) |
+
+### JWT validation (fixes VP-04, VP-05)
+
+| Check | Phase 1 result | Phase 2 result |
+|---|---|---|
+| `exp` claim in payload | Absent (token valid forever) | Present (issued + 3600s) |
+| `weak-hardcoded-jwt-secret-key-32` verifies signature | Yes (instant forge) | No -- signature invalid |
+| Secret lives in source code | Yes | No -- `JWT_SECRET` env var |
+| Token rejected after 1 hour | Never | Yes |
 
 ---
 
 ## API Endpoints
 
-| Method | Path | Auth | Demonstrates |
+| Method | Path | Auth | Fixes Demonstrated |
 |---|---|---|---|
-| POST | `/api/auth/register` | None | VP-01, VP-02, VP-07 |
-| POST | `/api/auth/login` | None | VP-04, VP-05 |
-| POST | `/api/data/card` | Bearer JWT | VP-03, VP-06 |
-| GET | `/api/data/card` | Bearer JWT | VP-03 |
+| POST | `/api/auth/register` | None | VP-01, VP-02, VP-07 -- BCrypt hash written |
+| POST | `/api/auth/login` | None | VP-04, VP-05 -- env secret + 1-hour expiry |
+| POST | `/api/data/card` | Bearer JWT | VP-03, VP-06 -- AES-GCM encrypt before save |
+| GET | `/api/data/card` | Bearer JWT | VP-03 -- decrypt on read, shows raw stored blob |
 
 ---
 
-## Vulnerable Points
+## What Was Vulnerable & How It Is Fixed
+
+Each section below shows the Phase 1 code (on the `phase-1` branch), why it was broken,
+and the fix implemented on this branch.
 
 ---
 
 ### VP-01 -- Weak Password Hashing Algorithm
 
-**File:** `src/main/java/com/purbarun/crypto/service/PasswordService.java` -- line 18
 **CWE:** CWE-916 (Use of Password Hash With Insufficient Computational Effort)
 
-#### The Code
+#### Was (phase-1 branch)
 
 ```java
 // [VP-01] BAD: MD5 is a fast, general-purpose hash -- not designed for passwords.
@@ -152,58 +242,57 @@ byte[] digest = MessageDigest.getInstance("MD5")
 return HexFormat.of().formatHex(digest);
 ```
 
-#### What is Wrong
-
-MD5 (Message Digest 5) was designed in 1992 for data integrity verification -- checksums,
-file fingerprints. It was **never designed to protect passwords**.
-
-The fundamental problem is **speed**. MD5 is built to be as fast as possible. A modern GPU
-can compute **~60 billion MD5 hashes per second**. For password hashing, speed is the enemy.
+MD5 was designed in 1992 for data integrity checks -- never for passwords. It is built to
+be fast: a modern GPU computes **~60 billion MD5 hashes per second**. Collision attacks
+have been demonstrated since 2004.
 
 | Algorithm | Hashes/second (GPU) | Time to brute-force 8-char password |
 |---|---|---|
 | MD5 | 60,000,000,000 | Seconds to minutes |
 | SHA-256 | 10,000,000,000 | Minutes to hours |
-| BCrypt (cost 12) | 4,000 | Thousands of years |
+| BCrypt (cost 12) | ~4,000 | Thousands of years |
 | Argon2id | ~1,000 | Even longer |
 
-Additionally, MD5 has known cryptographic weaknesses -- collision attacks have been
-demonstrated since 2004, meaning two different inputs can produce the same output.
+#### Now (this branch)
 
-#### Proof of Harm
-
-1. Register a user with any password
-2. Note the `password_hash` in H2 console
-3. Paste the hash at **[crackstation.net](https://crackstation.net)**
-4. The original password is returned in under a second for any common password
-
-#### Phase 2 Fix
-
+`config/CryptoConfig.java`:
 ```java
-// BCrypt -- slow by design, work factor tunable, salt built-in
-BCryptPasswordEncoder encoder = new BCryptPasswordEncoder(12);
-String hash = encoder.encode(rawPassword);
-// => $2a$12$eImiTXuWVxfM37uY4JANjQ.bFVTZsQxVnR0C3qGKW6pqTPCpxnPi
+@Bean
+public PasswordEncoder passwordEncoder() {
+    return new BCryptPasswordEncoder(12);   // 2^12 = 4096 iterations, ~250ms per hash
+}
 ```
+
+`service/PasswordService.java`:
+```java
+private final PasswordEncoder encoder;
+
+public PasswordService(PasswordEncoder encoder) {   // injected, shared singleton
+    this.encoder = encoder;
+}
+public String hash(String password) { return encoder.encode(password); }
+```
+
+#### Validation
+
+`PASSWORD_HASH` in DB = `$2a$12$rsFPP5YehT8GkN5ngGGzyJ2yNhK1bvvhpU8l/myDq/pMrGnqE7By`
+-- not crackable via rainbow tables, ~250ms per guess to brute-force.
 
 ---
 
 ### VP-02 -- Unsalted Hash Stored in Database
 
-**File:** `src/main/java/com/purbarun/crypto/entity/User.java` -- line 17
 **CWE:** CWE-760 (Use of a One-Way Hash with a Predictable Salt)
 
-#### The Code
+#### Was (phase-1 branch)
 
 ```java
 // [VP-02] BAD: MD5 hex -- fast hash, no salt, rainbow-table crackable instantly
 private String passwordHash;
 ```
 
-#### What is Wrong
-
-A **salt** is a unique random value generated per user and mixed into the hash before
-storing. Without a salt, every user with the same password produces the **identical hash**.
+No salt meant identical passwords produced identical hashes -- one rainbow-table lookup
+cracked every user sharing a common password at once:
 
 ```
 alice   password="pwd123"  hash=45cb41b32dcfb917ccd8614f1536d6da
@@ -211,222 +300,136 @@ bob     password="pwd123"  hash=45cb41b32dcfb917ccd8614f1536d6da  <- identical
 carol   password="pwd123"  hash=45cb41b32dcfb917ccd8614f1536d6da  <- identical
 ```
 
-**Rainbow table attack:** Attackers pre-compute a massive lookup table of
-`password -> hash` pairs. With no salt, a single lookup reveals every user who
-shares that password. No computation is needed at all -- it is a pure dictionary lookup.
+#### Now (this branch)
 
-**Bulk cracking:** An attacker who dumps your entire user table can crack all users
-with popular passwords (password, 123456, qwerty) in a single batch query against
-their rainbow table, not user by user.
+BCrypt generates a unique cryptographically random salt **inside every `encode()` call**
+and embeds it in the output. The entity field still stores a `String` -- but the format
+changed from raw MD5 hex to the self-describing `$2a$12$<salt><hash>` structure.
 
-#### Difference from VP-01
+#### Validation
 
-| | VP-01 | VP-02 |
-|---|---|---|
-| Describes | Wrong algorithm | Wrong storage pattern |
-| Layer | Service / logic | Entity / database |
-| Attack enabled | GPU brute-force | Rainbow table / bulk crack |
-| Fix | Use BCrypt | BCrypt generates unique salt automatically |
-
-BCrypt solves both VP-01 and VP-02 simultaneously. Its output embeds the salt
-alongside the hash, so each user's stored value is unique even with the same password.
-
-#### Phase 2 Fix
-
-```
-$2a$12$eImiTXuWVxfM37uY4JANjQ.bFVTZsQxVnR0C3qGKW6pqTPCpxnPi
- ^^  ^^  ^^^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
- |   |   22-char unique salt     31-char hash
- |   cost factor = 12 (slow)
- BCrypt version
-```
+Register two users with the same password -- both `PASSWORD_HASH` values are completely
+different. Salt uniqueness is verified by inspection.
 
 ---
 
 ### VP-03 -- Sensitive Data Stored in Plaintext
 
-**File:** `src/main/java/com/purbarun/crypto/entity/User.java` -- line 20
 **CWE:** CWE-312 (Cleartext Storage of Sensitive Information)
 
-#### The Code
+#### Was (phase-1 branch)
 
 ```java
 // [VP-03] BAD: plaintext credit card -- no encryption whatsoever
 private String creditCard;
 ```
 
-#### What is Wrong
+The `CREDIT_CARD` column held the raw number. Any DB read access -- breach, rogue DBA,
+leaked backup, SQL injection in another feature -- exposed every card directly.
+PCI-DSS requires stored PANs to be rendered unreadable.
 
-The database column `CREDIT_CARD` holds the raw card number as a plain string.
-There is no encryption, no masking, and no tokenisation applied at any layer.
+#### Now (this branch)
 
-Any of the following scenarios exposes every card number directly:
-
-- A developer accidentally commits a database dump to a Git repository
-- A misconfigured backup lands on a cloud storage bucket with public access
-- An attacker gains read access via SQL injection in another part of the system
-- A rogue DBA or insider runs `SELECT * FROM INSECURE_USER`
-- A monitoring or logging tool inadvertently captures query results
-
-**Regulatory impact:** PCI-DSS (Payment Card Industry Data Security Standard) explicitly
-requires that Primary Account Numbers (PANs) be rendered unreadable anywhere they are
-stored. This code is a direct PCI-DSS violation.
-
-#### Proof of Harm
-
-After calling `POST /api/data/card`, open H2 console and run:
-
-```sql
-SELECT * FROM INSECURE_USER;
+`entity/User.java`:
+```java
+// FIX VP-03: AES-256-GCM encrypted -- format: base64(iv):base64(ciphertext+authTag)
+private String encryptedCard;
 ```
 
-The `CREDIT_CARD` column displays the full card number with no transformation.
+`service/EncryptionService.java` performs `AES/GCM/NoPadding` with a 256-bit key and a
+fresh random 12-byte IV per encryption call.
 
-#### Phase 2 Fix
+#### Validation
 
-AES-256-GCM encryption -- the card is encrypted before the entity is saved.
-Only the application holding the AES key can decrypt it.
-
-```
-Stored value: iv:aBcd1234=:Xy7kP9mQ...==
-              ^^^^^^^^^^   ^^^^^^^^^^^^^
-              random IV    ciphertext + auth tag
-```
+`ENCRYPTED_CARD` in DB = `2zNxWJqi7hxxCt9J:7YU6EEJ77AJq07nwjjXwkw1ezhlWkek3n7qiPWX5DNlq`
+-- unreadable without the key; re-storing the same card yields different ciphertext.
 
 ---
 
 ### VP-04 -- JWT Secret Hardcoded in Source Code
 
-**File:** `src/main/java/com/purbarun/crypto/service/JwtService.java` -- line 19
 **CWE:** CWE-321 (Use of Hard-coded Cryptographic Key)
 
-#### The Code
+#### Was (phase-1 branch)
 
 ```java
 // [VP-04] BAD: Secret hardcoded in source code -- visible to anyone with repository access.
-//         BAD: Predictable, non-random value -- weak against brute-force.
-//         BAD: Identical across dev, staging, and production environments.
 private static final String SECRET = "weak-hardcoded-jwt-secret-key-32";
 ```
 
-#### What is Wrong
+The secret was committed to version control, visible to every developer/CI system that
+ever cloned the repo, identical across all environments, predictable, and un-rotatable
+without a redeploy. Pasting it at jwt.io verified signatures instantly -- enabling
+token forgery for any user including `admin`.
 
-The JWT signing secret is a string literal committed directly into source code. This
-creates several independent problems:
+#### Now (this branch)
 
-**1. Version control exposure**
-Every developer, contractor, CI pipeline, and GitHub Actions runner that ever cloned
-this repository has seen this secret. It survives in Git history even after removal.
-
-**2. Same secret in all environments**
-Dev, staging, and production all share the same key. A compromise in the least-secure
-environment (dev laptop) compromises production.
-
-**3. Not cryptographically random**
-`"weak-hardcoded-jwt-secret-key-32"` is a human-readable, predictable string. A
-dictionary or brute-force attack against captured tokens has a realistic chance of
-recovering it.
-
-**4. No rotation mechanism**
-Rotating a hardcoded secret requires a code change and a full deployment. There is no
-way to invalidate all issued tokens without taking the system offline.
-
-#### Proof of Harm
-
-1. Call `POST /api/auth/login` and copy the token
-2. Go to **[jwt.io](https://jwt.io)** and paste the token
-3. In the **Verify Signature** box enter: `weak-hardcoded-jwt-secret-key-32`
-4. The signature turns **blue/valid** immediately
-5. Modify the payload (e.g. change `"sub"` to `"admin"`) and re-sign -- the server
-   will accept the forged token
-
-#### Phase 2 Fix
-
+`service/JwtService.java`:
 ```java
-// Secret loaded from environment variable at runtime -- not in source code
-@Value("${JWT_SECRET}")
+@Value("${app.jwt.secret}")        // resolved from JWT_SECRET env var
 private String secret;
 
 @PostConstruct
-void validate() {
-    if (secret.getBytes(StandardCharsets.UTF_8).length < 32)
-        throw new IllegalStateException("JWT_SECRET must be at least 32 characters");
+void validateSecret() {            // fail fast if too short -- no silent weak-key boot
+    if (secret == null || secret.getBytes(StandardCharsets.UTF_8).length < 32)
+        throw new IllegalStateException("app.jwt.secret must be at least 32 characters...");
 }
 ```
 
-Set via environment variable or secrets manager:
-```bash
-export JWT_SECRET="$(openssl rand -base64 32)"
+`application.properties`:
+```properties
+app.jwt.secret=${JWT_SECRET:demo-replace-this-secret-in-prod}
 ```
+
+#### Validation
+
+Pasting a Phase 2 token at jwt.io and entering the old hardcoded secret produces
+**"invalid signature"**. The signing key no longer exists anywhere in source code.
 
 ---
 
 ### VP-05 -- JWT Has No Expiry
 
-**File:** `src/main/java/com/purbarun/crypto/service/JwtService.java` -- lines 26-31
 **CWE:** CWE-613 (Insufficient Session Expiration)
 
-#### The Code
+#### Was (phase-1 branch)
 
 ```java
 // [VP-05] BAD: No expiry (no .expiration(...) set) -- token is valid forever once issued.
-public String generateToken(String username) {
-    return Jwts.builder()
-            .subject(username)
-            .signWith(signingKey())   // no .expiration(...) anywhere
-            .compact();
-}
+return Jwts.builder().subject(username).signWith(signingKey()).compact();
 ```
 
-#### What is Wrong
+Decoded payload: `{ "sub": "alice" }` -- no `exp` claim, no mechanism to force
+re-authentication, no time limit on a stolen token's usefulness.
 
-A JWT without an `exp` (expiration) claim is valid indefinitely from the moment it is
-issued. There is no built-in mechanism to force re-authentication or session timeout.
-
-**Decode any issued token at jwt.io and inspect the payload:**
-
-```json
-{
-  "sub": "alice"
-}
-```
-
-Notice the absence of `exp`. A secure token looks like:
-
-```json
-{
-  "sub": "alice",
-  "exp": 1700000000
-}
-```
-
-#### Consequences
-
-| Scenario | No expiry (current) | With expiry (fix) |
-|---|---|---|
-| Token leaked in logs | Permanent access for attacker | Access limited to remaining token lifetime |
-| User changes password | Old tokens keep working | Tokens expire, user must re-login |
-| XSS attack steals token | Permanent account takeover | Damage limited to 1-hour window |
-| Employee leaves company | Their token still works | Token expires naturally |
-| Secret rotated (VP-04 fix) | Must redeploy to invalidate | Existing tokens expire on their own |
-
-Combined with VP-04, an attacker who knows the hardcoded secret can forge an **eternal
-token** for any username. There is no server-side mechanism to invalidate it.
-
-#### Phase 2 Fix
+#### Now (this branch)
 
 ```java
-.expiration(Date.from(Instant.now().plusSeconds(3600)))  // expires in 1 hour
+return Jwts.builder()
+        .subject(username)
+        .expiration(Date.from(Instant.now().plusSeconds(3600)))   // 1-hour expiry
+        .signWith(signingKey())
+        .compact();
 ```
+
+#### Validation
+
+Decoded payload now: `{ "sub": "alice", "exp": <issued+3600> }`. After 1 hour the
+server rejects the token on parse (JJWT throws `ExpiredJwtException`).
+
+| Scenario | Without expiry | With expiry |
+|---|---|---|
+| Token leaked in logs | Permanent access | Bounded by remaining lifetime |
+| User changes password | Old tokens keep working | Expire naturally |
+| XSS steals token | Permanent takeover | 1-hour damage window max |
 
 ---
 
 ### VP-06 -- Credit Card Written to DB Without Encryption
 
-**File:** `src/main/java/com/purbarun/crypto/controller/DataController.java` -- line 36
 **CWE:** CWE-312 (Cleartext Storage of Sensitive Information)
 
-#### The Code
+#### Was (phase-1 branch)
 
 ```java
 // [VP-06] BAD: credit card stored as plaintext -- anyone with DB access reads it directly
@@ -434,113 +437,90 @@ user.setCreditCard(request.creditCard());   // stored as-is, no encryption
 userRepository.save(user);
 ```
 
-#### What is Wrong
+The write path passed the raw HTTP body straight into the entity -- zero transformation.
 
-This is the **write path** that creates VP-03. While VP-03 describes the problem at the
-data model level (the entity field has no encryption), VP-06 describes the moment the
-vulnerability is introduced -- the controller receives the card number from the HTTP
-request and passes it straight to the entity with zero transformation.
+#### Now (this branch)
 
-There is no call to an encryption service, no masking, no tokenisation step.
-The raw string from the HTTP body lands directly in the database column.
-
-#### Why VP-03 and VP-06 Are Distinct
-
-| | VP-03 | VP-06 |
-|---|---|---|
-| Describes | Data stored unencrypted | Encryption omitted at the write path |
-| Layer | Entity / data model | Controller / write operation |
-| File | `User.java` | `DataController.java` |
-| Analogy | A vault with no lock | The act of walking sensitive documents into an unlocked room |
-
-Both must be fixed together. Encrypting the entity field (VP-03) without fixing the write
-path (VP-06) would have no effect since the plaintext still flows through unchanged.
-
-#### Phase 2 Fix
-
+`controller/DataController.java`:
 ```java
-// Encrypt before persisting
-String encrypted = encryptionService.encrypt(request.creditCard());
-user.setEncryptedCard(encrypted);
+// FIX VP-03, VP-06: Encrypted with AES-256-GCM before persisting
+user.setEncryptedCard(encryptionService.encrypt(request.creditCard()));
 userRepository.save(user);
+```
+
+The GET endpoint decrypts on read and returns **both** the plaintext (to the
+authenticated caller) and the raw stored blob (`storedAs`) -- making the encryption
+directly observable via the API.
+
+#### Validation
+
+`GET /api/data/card` response:
+```json
+{
+  "username": "alice",
+  "creditCard": "4111-1111-1111-1111",
+  "storedAs": "2zNxWJqi7hxxCt9J:7YU6EEJ77AJq07nwjjXwkw1ezhlWkek3n7qiPWX5DNlq"
+}
 ```
 
 ---
 
 ### VP-07 -- MD5 Triggered at Registration
 
-**File:** `src/main/java/com/purbarun/crypto/controller/AuthController.java` -- line 42
 **CWE:** CWE-916 (Use of Password Hash With Insufficient Computational Effort)
 
-#### The Code
+#### Was (phase-1 branch)
 
 ```java
 // [VP-07] BAD: password is hashed with MD5 before storage
 user.setPasswordHash(passwordService.hash(request.password()));  // MD5
 ```
 
-#### What is Wrong
+Registration baked MD5 in permanently. Worse, fixing the algorithm alone leaves all
+existing MD5 hashes in the DB crackable forever.
 
-This is the **entry point** for VP-01 and VP-02. It identifies precisely when the
-damage is done -- at the moment of account creation.
+#### Now (this branch)
 
-**The critical implication is the migration problem.** Once a user's password is stored
-as MD5, changing the hashing algorithm in `PasswordService` only protects new users.
-Every existing user's record in the database still holds an MD5 hash.
+Registration writes BCrypt directly. Additionally, `PasswordService` ships a migration
+helper for real-world data sets that already contain MD5 hashes:
 
+```java
+// FIX VP-07: Detect legacy MD5 hashes at login time for live migration.
+public boolean isLegacyMd5(String storedHash) {
+    return storedHash != null && storedHash.matches("[a-f0-9]{32}");
+}
 ```
-Day 1: Alice registers     -> MD5 hash stored
-Day 30: VP-01 fix deployed -> new users now get BCrypt
-Day 30: Alice's record     -> still MD5 in the database, still crackable
-```
 
-#### How to Fix Existing Users (Live Hash Migration)
-
-The correct remediation requires detecting the hash type on each login:
+The intended migration pattern for a legacy database:
 
 ```
 On login:
-  1. If stored hash starts with "$2a$" -> BCrypt -> verify normally
-  2. If stored hash is 32-char hex    -> MD5    -> verify with MD5,
-                                                   then immediately re-hash
-                                                   with BCrypt and overwrite
+  1. Stored hash starts with "$2a$" -> verify with BCrypt normally
+  2. Stored hash is 32-char hex    -> verify with MD5, then immediately
+                                    re-hash with BCrypt and overwrite the column
 ```
 
-This transparently upgrades users to BCrypt on their next successful login with no
-user-facing disruption. Users who never log in after the migration remain on MD5
-until they do.
+Each user is transparently upgraded on their next successful login -- no mass
+password reset required.
 
-The current code has **no such detection logic**, meaning even after Phase 2 is
-deployed, existing MD5 hashes in the database would continue to be verified with MD5
-indefinitely.
+#### Validation
 
-#### Cascading Effect
-
-```
-VP-07 (registration writes MD5)
-  |
-  +-- VP-01 (MD5 is a weak algorithm -- too fast)
-  |     |
-  |     +-- GPU brute-force attack is feasible
-  |
-  +-- VP-02 (no salt in the stored hash)
-        |
-        +-- Bulk rainbow table attack covers all users at once
-```
+All rows written by this branch have `$2a$`-prefixed hashes; `isLegacyMd5()` would
+only return true for records created by the phase-1 codebase.
 
 ---
 
-## Vulnerability Summary Table
+## Vulnerability-to-Fix Summary
 
-| ID | File | Line | Vulnerability | CWE | Exploitability |
-|---|---|---|---|---|---|
-| VP-01 | `service/PasswordService.java` | 18 | MD5 used as password hash | CWE-916 | Trivial -- rainbow table lookup |
-| VP-02 | `entity/User.java` | 17 | Unsalted hash in DB | CWE-760 | Trivial -- bulk crack all users at once |
-| VP-03 | `entity/User.java` | 20 | Credit card in plaintext | CWE-312 | Zero effort -- just read the column |
-| VP-04 | `service/JwtService.java` | 19 | JWT secret hardcoded | CWE-321 | Trivial -- visible in source code |
-| VP-05 | `service/JwtService.java` | 26 | JWT has no expiry | CWE-613 | Stolen tokens work forever |
-| VP-06 | `controller/DataController.java` | 36 | Card stored without encryption | CWE-312 | Zero effort -- just read the column |
-| VP-07 | `controller/AuthController.java` | 42 | MD5 baked in at registration | CWE-916 | Structural -- survives a code fix |
+| ID | Vulnerability (phase-1 branch) | CWE | Fix (this branch) | Location |
+|---|---|---|---|---|
+| VP-01 | MD5 used as password hash | CWE-916 | BCrypt via `PasswordEncoder` bean | `config/CryptoConfig.java` |
+| VP-02 | Unsalted hash in DB | CWE-760 | BCrypt salt generated per `encode()` | `entity/User.java` |
+| VP-03 | Credit card in plaintext | CWE-312 | AES-256-GCM encrypted column | `entity/User.java` |
+| VP-04 | JWT secret hardcoded | CWE-321 | `JWT_SECRET` env var + startup guard | `service/JwtService.java` |
+| VP-05 | JWT has no expiry | CWE-613 | `.expiration(now + 3600s)` | `service/JwtService.java` |
+| VP-06 | Card written without encryption | CWE-312 | `encrypt()` before `save()` | `controller/DataController.java` |
+| VP-07 | MD5 baked in at registration | CWE-916 | BCrypt at registration + `isLegacyMd5()` migration helper | `service/PasswordService.java` |
 
 ---
 
@@ -599,8 +579,9 @@ hours. Today a laptop achieves the same result in minutes. 56 bits gives only
 
 DES in ECB (Electronic Codebook) mode encrypts each block independently. Identical input blocks
 always produce identical ciphertext blocks. This leaks the structure of the data visually --
-the classic "ECB penguin" problem. This cipher mode flaw will be demonstrated in Phase 2 of
-this project.
+the classic "ECB penguin" problem. This demo uses AES-256-GCM instead: a fresh random IV per
+call means identical plaintexts never produce identical ciphertexts, and the authentication
+tag detects any tampering.
 
 > **What about Triple DES (3DES)?**
 > Applies DES three times with different keys. Still deprecated -- NIST formally retired it
@@ -644,6 +625,7 @@ is non-compliant with the IETF standard.
 | RC4 | Stream cipher | Yes (2015) | Wrong category -- reversible; biased output; IETF banned |
 | **BCrypt** | Password hash | No | Correct tool -- slow by design, salted, work factor tunable |
 | **Argon2id** | Password hash | No | Correct tool -- memory-hard, resistant to GPU/ASIC attacks |
+| **AES-256-GCM** | Encryption | No | Correct tool for data at rest -- authenticated, random IV |
 
 ---
 
@@ -657,23 +639,3 @@ is non-compliant with the IETF standard.
 > - AES-256-GCM is wrong for password storage because encryption is reversible.
 >
 > Using the right tool for the right job is the core principle behind OWASP A02.
-
----
-
-## Phase 2 Remediation Plan
-
-Each vulnerability has a direct fix. Phase 2 will implement them all and expose parallel
-endpoints so the before and after can be compared in the same running application.
-
-| VP | Fix | Technology |
-|---|---|---|
-| VP-01, VP-02, VP-07 | Replace MD5 with BCrypt (cost 12) + live hash migration on login | `spring-security-crypto` -- `BCryptPasswordEncoder` |
-| VP-03, VP-06 | Encrypt card with AES-256-GCM before storing; decrypt on retrieval | `javax.crypto.Cipher` -- `AES/GCM/NoPadding` with random IV |
-| VP-04 | Read JWT secret from environment variable; validate min 32 chars at startup | `@Value("${JWT_SECRET}")` + `@PostConstruct` guard |
-| VP-05 | Set 1-hour token expiry on every issued token | `.expiration(Date.from(Instant.now().plusSeconds(3600)))` |
-
-Additional dependency for Phase 2:
-```groovy
-// BCrypt -- just the crypto module, no full Spring Security needed
-implementation 'org.springframework.security:spring-security-crypto:7.0.0'
-```

@@ -19,24 +19,22 @@ public class OpenApiConfig {
                 .info(new Info()
                         .title("OWASP A02 -- Cryptographic Failures Demo")
                         .description("""
-                                **Phase 1 (current):** Demonstrates real cryptographic failures in a Spring Boot app.
+                                OWASP A02 -- Cryptographic Failures remediated demo (Spring Boot 4.2, Java 25).
                                 
-                                | VP | Vulnerability | Location |
-                                |---|---|---|
-                                | VP-01 | MD5 used for password hashing | `PasswordService` |
-                                | VP-02 | Unsalted hash stored in DB | `User.passwordHash` |
-                                | VP-03 | Credit card stored in plaintext | `User.creditCard` |
-                                | VP-04 | JWT secret hardcoded in source | `JwtService.SECRET` |
-                                | VP-05 | JWT has no expiry | `JwtService.generateToken()` |
-                                | VP-06 | Card written to DB without encryption | `DataController` |
-                                | VP-07 | MD5 triggered at registration | `AuthController` |
+                                All seven vulnerabilities from Phase 1 are fixed in this codebase.
                                 
-                                **Flow:** Register → Login (copy the token) → Authorize (paste token above) → Store card → Check H2 console.
+                                | Fix | What changed |
+                                |---|---|
+                                | VP-01, VP-02, VP-07 | BCrypt (cost 12) replaces MD5 -- slow, salted, unique per user |
+                                | VP-03, VP-06 | AES-256-GCM encryption before DB write -- unreadable without the key |
+                                | VP-04 | JWT secret from `JWT_SECRET` env var -- not in source code |
+                                | VP-05 | JWT expires in 1 hour |
                                 
-                                **H2 Console:** [http://localhost:8080/h2-console](http://localhost:8080/h2-console)
-                                JDBC URL: `jdbc:h2:mem:cryptodb`
+                                **Flow:** `POST /api/auth/register` → `POST /api/auth/login` → Authorize (paste token) → `POST /api/data/card` → Check H2 console
+                                
+                                **H2 Console:** [http://localhost:8080/h2-console](http://localhost:8080/h2-console)  JDBC URL: `jdbc:h2:mem:cryptodb`
                                 """)
-                        .version("Phase 1"))
+                        .version("1.0.0"))
                 // Register the Bearer token security scheme
                 .components(new Components()
                         .addSecuritySchemes(BEARER_SCHEME, new SecurityScheme()

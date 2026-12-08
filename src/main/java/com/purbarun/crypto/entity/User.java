@@ -3,7 +3,7 @@ package com.purbarun.crypto.entity;
 import jakarta.persistence.*;
 
 @Entity
-@Table(name = "insecure_user")
+@Table(name = "users")
 public class User {
 
     @Id
@@ -13,11 +13,12 @@ public class User {
     @Column(unique = true, nullable = false)
     private String username;
 
-    // [VP-02] BAD: MD5 hex -- fast hash, no salt, rainbow-table crackable instantly
+    // FIX VP-01, VP-02: BCrypt with cost 12 -- slow by design, unique salt per user
+    // Format: $2a$12$<22-char-salt><31-char-hash>
     private String passwordHash;
 
-    // [VP-03] BAD: plaintext credit card -- no encryption whatsoever
-    private String creditCard;
+    // FIX VP-03: AES-256-GCM encrypted -- format: base64(iv):base64(ciphertext+authTag)
+    private String encryptedCard;
 
     public User() {}
 
@@ -29,6 +30,6 @@ public class User {
     public String getPasswordHash() { return passwordHash; }
     public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
 
-    public String getCreditCard() { return creditCard; }
-    public void setCreditCard(String creditCard) { this.creditCard = creditCard; }
+    public String getEncryptedCard() { return encryptedCard; }
+    public void setEncryptedCard(String encryptedCard) { this.encryptedCard = encryptedCard; }
 }

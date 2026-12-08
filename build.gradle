@@ -29,7 +29,10 @@ dependencies {
 	// Swagger UI -- springdoc 3.x targets Spring Boot 4.x
 	implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.2.1'
 
-	// JWT — for the weak-secret JWT vulnerability demo
+	// Phase 2 -- BCrypt password hashing (crypto module only, no Spring Security web machinery)
+	implementation 'org.springframework.security:spring-security-crypto'
+
+	// JWT -- for the weak-secret JWT vulnerability demo
 	implementation 'io.jsonwebtoken:jjwt-api:0.12.6'
 	runtimeOnly   'io.jsonwebtoken:jjwt-impl:0.12.6'
 	runtimeOnly   'io.jsonwebtoken:jjwt-jackson:0.12.6'

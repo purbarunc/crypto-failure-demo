@@ -3,30 +3,45 @@ package com.purbarun.crypto.service;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import jakarta.annotation.PostConstruct;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Date;
 
 @Service
 public class JwtService {
 
-    // [VP-04] BAD: Secret hardcoded in source code -- visible to anyone with repository access.
-    //         BAD: Predictable, non-random value -- weak against brute-force.
-    //         BAD: Identical across dev, staging, and production environments.
-    //         NOTE: JJWT enforces a 256-bit minimum for HS256, so this is exactly 32 chars.
-    //               Meeting the minimum length does NOT make a hardcoded secret safe.
-    private static final String SECRET = "weak-hardcoded-jwt-secret-key-32";
+    // FIX VP-04: Secret is NOT hardcoded -- read from environment variable at runtime.
+    //            Set via: export JWT_SECRET=$(openssl rand -base64 32)
+    //            Falls back to a demo default if JWT_SECRET env var is absent (see application.properties).
+    @Value("${app.jwt.secret}")
+    private String secret;
 
-    private SecretKey signingKey() {
-        return Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8));
+    // FIX VP-04: Fail fast at startup if the configured secret is too short.
+    //            Prevents deploying with a weak or empty secret.
+    @PostConstruct
+    void validateSecret() {
+        if (secret == null || secret.getBytes(StandardCharsets.UTF_8).length < 32) {
+            throw new IllegalStateException(
+                "[VP-04 Fix] app.jwt.secret must be at least 32 characters. " +
+                "Set the JWT_SECRET environment variable to a cryptographically random value.");
+        }
     }
 
-    // [VP-05] BAD: No expiry (no .expiration(...) set) -- token is valid forever once issued.
+    private SecretKey signingKey() {
+        return Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
+    }
+
+    // FIX VP-05: Token expires in 1 hour -- stolen tokens have a limited blast radius.
     public String generateToken(String username) {
         return Jwts.builder()
                 .subject(username)
-                .signWith(signingKey())   // defaults to HS256
+                .expiration(Date.from(Instant.now().plusSeconds(3600)))   // 1-hour expiry
+                .signWith(signingKey())
                 .compact();
     }
 
